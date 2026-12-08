@@ -642,7 +642,7 @@ if not st.session_state.logged_in:
 
     st.markdown("<div style='text-align: center; padding-top: 1rem;'><span class='hero-badge'>✨ AI 情感運算 × 聽說讀寫全方位雙語教練</span></div>", unsafe_allow_html=True)
     st.markdown("<h1 class='main-title'>🎓 AuraSpeak AI 英語家教</h1>", unsafe_allow_html=True)
-    st.markdown("<p class='sub-title'>結合「情感口語對話」、「跟讀發音評測」、「單字片語特訓」、「分級短文閱讀」與「寫作潤飾診所」</p>", unsafe_allow_html=True)
+    st.markdown("<p class='sub-title'>結合「情感口語對話」、「跟讀發音評測」、「單字片語特訓」、「分級短文閱讀」與「英文寫作練習」</p>", unsafe_allow_html=True)
 
     col_left, col_center, col_right = st.columns([1, 1.55, 1])
     with col_center:
@@ -947,7 +947,7 @@ else:
     # --- 主畫面頂部 Hero 區塊 ---
     st.markdown("<div style='text-align: center;'><span class='hero-badge'>✨ AI 情感運算 × 聽說讀寫全方位雙語教練</span></div>", unsafe_allow_html=True)
     st.markdown("<h1 class='main-title'>AI 情緒識別與虛擬語言輔導平台</h1>", unsafe_allow_html=True)
-    st.markdown("<p class='sub-title'>結合「情感口語對話」、「跟讀發音評測」、「單字片語特訓」、「分級短文閱讀」與「寫作潤飾診所」</p>", unsafe_allow_html=True)
+    st.markdown("<p class='sub-title'>結合「情感口語對話」、「跟讀發音評測」、「單字片語特訓」、「分級短文閱讀」與「英文寫作練習」</p>", unsafe_allow_html=True)
 
     # --- 頂部 4 格學習數據儀表板卡片 ---
     saved_vocab_list = load_saved_vocab(current_username)
@@ -974,7 +974,7 @@ else:
         "🎧 跟讀與發音特訓",
         "📚 單字與片語特訓",
         "📰 分級短文閱讀",
-        "✍️ 英文寫作診所",
+        "✍️ 英文寫作",
     ]
     if is_admin:
         nav_items.append("🛡️ 系統管理後台")
@@ -1573,11 +1573,11 @@ else:
                     st.info(f"📊 本次閱讀測驗總得分：**{correct_total} / {len(rd.questions)} 題**")
 
     # =====================================================================
-    # 分頁五：英文短文寫作與地道潤飾診所
+    # 分頁五：英文短文寫作與地道潤飾練習
     # =====================================================================
-    elif st.session_state.active_tab == "✍️ 英文寫作診所":
+    elif st.session_state.active_tab == "✍️ 英文寫作":
         with st.container(border=True):
-            st.markdown("<h3 style='color: #1e1b4b; margin-top:0; font-size:1.25rem;'>✍️ 英文短文寫作與地道潤飾診所</h3>", unsafe_allow_html=True)
+            st.markdown("<h3 style='color: #1e1b4b; margin-top:0; font-size:1.25rem;'>✍️ 英文短文寫作與地道潤飾練習</h3>", unsafe_allow_html=True)
             st.caption("練習將腦中的想法寫成完整的英文段落，AI 老師會從「文法、詞彙、自然度」三維度批改並提供母語人士潤飾範文。")
 
             writing_prompt = st.selectbox(
