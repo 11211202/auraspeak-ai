@@ -1,4 +1,5 @@
 import os
+import time
 from typing import List
 import streamlit as st
 from pydantic import BaseModel, Field
@@ -6,7 +7,7 @@ from google import genai
 from google.genai import types
 
 # =========================================================================
-# 1. API Key 安全讀取（支援 Streamlit Cloud Secrets 與本機環境變數）
+# 1. API Key 安全讀取與高可用自動重試機制
 # =========================================================================
 def _get_api_key() -> str:
     try:
@@ -20,6 +21,7 @@ def _get_api_key() -> str:
 API_KEY = _get_api_key()
 client = genai.Client(api_key=API_KEY) if API_KEY else None
 MODEL_ID = "gemini-3.5-flash-lite"
+FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3-flash-preview"]
 
 
 def _ensure_client() -> genai.Client:
@@ -29,6 +31,27 @@ def _ensure_client() -> genai.Client:
             "Settings -> Secrets 填入 GEMINI_API_KEY = \"您的金鑰\"。"
         )
     return client
+
+
+def _call_gemini_with_retry(contents, config=None):
+    ai_client = _ensure_client()
+    last_err = None
+    for model_name in FALLBACK_MODELS:
+        for attempt in range(2):
+            try:
+                return ai_client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+            except Exception as e:
+                last_err = e
+                err_str = str(e)
+                if any(k in err_str for k in ["503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "404", "NOT_FOUND"]):
+                    time.sleep(1.2)
+                    continue
+                raise e
+    raise RuntimeError(f"AI 伺服器目前尖峰忙碌中（503），已自動重試多次仍未回應，請稍候 10 秒再試一次。（詳細原因：{last_err}）")
 
 
 # =========================================================================
@@ -108,8 +131,6 @@ def talk_to_teacher(
     user_text: str = "",
     audio_bytes: bytes = None
 ) -> TeacherReply:
-    ai_client = _ensure_client()
-
     history_lines = []
     for msg in chat_history[-8:]:
         role_label = "Student" if msg["role"] == "user" else "Teacher"
@@ -129,8 +150,7 @@ def talk_to_teacher(
     else:
         contents.append(f"學生輸入的英文訊息：{user_text}")
 
-    response = ai_client.models.generate_content(
-        model=MODEL_ID,
+    response = _call_gemini_with_retry(
         contents=contents,
         config=types.GenerateContentConfig(
             system_instruction=system_instruction,
@@ -142,8 +162,6 @@ def talk_to_teacher(
 
 
 def generate_reply_hints(english_level: str, scenario_name: str, chat_history: list) -> str:
-    ai_client = _ensure_client()
-
     last_teacher = ""
     for msg in reversed(chat_history):
         if msg["role"] == "assistant":
@@ -155,13 +173,11 @@ def generate_reply_hints(english_level: str, scenario_name: str, chat_history: l
         f"老師上一句說：{last_teacher or '（剛開場，尚未發言）'}\n"
         "請用繁體中文列出 3 個適合學生接著回答的英文參考例句（附中文翻譯與簡短用法提示），使用 Markdown 條列式排版。"
     )
-    response = ai_client.models.generate_content(model=MODEL_ID, contents=prompt)
+    response = _call_gemini_with_retry(contents=prompt)
     return response.text
 
 
 def generate_study_report(student_name: str, english_level: str, records: list) -> str:
-    ai_client = _ensure_client()
-
     if not records:
         return f"### 📊 {student_name} 的學習報告\n目前尚無對話紀錄，請先在「AI 情感口語對話」練習幾輪後再產生報告喔！"
 
@@ -177,21 +193,21 @@ def generate_study_report(student_name: str, english_level: str, records: list) 
         "1. 情緒與口說自信狀態總結\n2. 常見文法與用字盲點歸納\n3. 課後複習重點與下一步練習建議\n\n"
         "課堂對話紀錄：\n" + "\n".join(summary_lines)
     )
-    response = ai_client.models.generate_content(model=MODEL_ID, contents=prompt)
-    return response.text
+    try:
+        response = _call_gemini_with_retry(contents=prompt)
+        return response.text
+    except Exception as e:
+        return f"⚠️ **報告生成暫時忙碌**：{e}"
 
 
 def generate_daily_vocab(english_level: str, topic: str, mode: str, count: int, learned_words: list) -> list:
-    ai_client = _ensure_client()
-
     avoid_str = ", ".join(learned_words[:30]) if learned_words else "無"
     prompt = (
         f"請為英文程度「{english_level}」的台灣學習者，針對主題「{topic}」與訓練類型「{mode}」，"
         f"生成 {count} 個實用英文單字或片語（避開已學過的：{avoid_str}）。\n"
         "每個項目需包含英文單字/片語、詞性、繁體中文釋義、自然英文例句與繁體中文翻譯。"
     )
-    response = ai_client.models.generate_content(
-        model=MODEL_ID,
+    response = _call_gemini_with_retry(
         contents=prompt,
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
@@ -202,15 +218,12 @@ def generate_daily_vocab(english_level: str, topic: str, mode: str, count: int, 
 
 
 def evaluate_user_sentence(word: str, meaning: str, user_sentence: str, english_level: str) -> SentenceEval:
-    ai_client = _ensure_client()
-
     prompt = (
         f"學生程度：{english_level}。目標單字/片語：「{word}」（{meaning}）。\n"
         f"學生的造句：「{user_sentence}」\n"
         "請用繁體中文批改文法與語意是否自然，給予 1~5 分（score），並提供一句更道地的英文改寫（better_version）。"
     )
-    response = ai_client.models.generate_content(
-        model=MODEL_ID,
+    response = _call_gemini_with_retry(
         contents=prompt,
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
@@ -221,14 +234,11 @@ def evaluate_user_sentence(word: str, meaning: str, user_sentence: str, english_
 
 
 def generate_shadowing_sentence(english_level: str, shadow_topic: str) -> ShadowingPrompt:
-    ai_client = _ensure_client()
-
     prompt = (
         f"請為程度「{english_level}」的學生，針對主題「{shadow_topic}」設計一句適合跟讀練習的自然母語英文句子（10~18字），"
         "並附上繁體中文翻譯，以及繁體中文的連音、重音或弱讀發音技巧提示。"
     )
-    response = ai_client.models.generate_content(
-        model=MODEL_ID,
+    response = _call_gemini_with_retry(
         contents=prompt,
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
@@ -239,16 +249,13 @@ def generate_shadowing_sentence(english_level: str, shadow_topic: str) -> Shadow
 
 
 def evaluate_shadowing_audio(target_sentence: str, audio_bytes: bytes) -> ShadowingEval:
-    ai_client = _ensure_client()
-
     prompt = (
         f"示範標準英文句子為：「{target_sentence}」\n"
         "請聆聽學生的跟讀錄音，轉錄實際聽到的內容（spoken_text），"
         "給出 0~100 分的發音與完整度分數（accuracy_score），指出漏念或發音不清的單字（missed_or_unclear_words），"
         "並用繁體中文提供具體的發音調整建議（coaching_tip）。"
     )
-    response = ai_client.models.generate_content(
-        model=MODEL_ID,
+    response = _call_gemini_with_retry(
         contents=[prompt, types.Part.from_bytes(data=audio_bytes, mime_type="audio/webm")],
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
@@ -259,8 +266,6 @@ def evaluate_shadowing_audio(target_sentence: str, audio_bytes: bytes) -> Shadow
 
 
 def generate_graded_reading(english_level: str, reading_topic: str, saved_words: list) -> GradedReading:
-    ai_client = _ensure_client()
-
     vocab_hint = f"若自然可融入以下單字：{', '.join(saved_words[:10])}" if saved_words else ""
     prompt = (
         f"請為程度「{english_level}」的學生撰寫一篇主題為「{reading_topic}」的英文短文（約 120~180 字）。{vocab_hint}\n"
@@ -268,8 +273,7 @@ def generate_graded_reading(english_level: str, reading_topic: str, saved_words:
         "5 個重點單字整理（key_vocabulary，格式如 `word (詞性) - 中文解釋`），"
         "以及 3 題四選一閱讀理解測驗（questions，每題 4 個選項、正確索引 0~3 與繁體中文解析）。"
     )
-    response = ai_client.models.generate_content(
-        model=MODEL_ID,
+    response = _call_gemini_with_retry(
         contents=prompt,
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
@@ -280,16 +284,13 @@ def generate_graded_reading(english_level: str, reading_topic: str, saved_words:
 
 
 def evaluate_writing_essay(english_level: str, writing_prompt: str, user_essay: str) -> WritingEval:
-    ai_client = _ensure_client()
-
     prompt = (
         f"學生程度：{english_level}\n寫作題目：{writing_prompt}\n學生文章：\n{user_essay}\n\n"
         "請批改此篇英文短文，給予文法（grammar_score）、詞彙（vocabulary_score）、自然度（naturalness_score）0~100 分，"
         "用繁體中文寫出總評建議（overall_comment），列出逐句修正對照（sentence_comparisons），"
         "並提供一篇母語人士水準的英文潤飾範文（polished_essay）。"
     )
-    response = ai_client.models.generate_content(
-        model=MODEL_ID,
+    response = _call_gemini_with_retry(
         contents=prompt,
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
