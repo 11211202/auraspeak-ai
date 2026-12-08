@@ -1,0 +1,7 @@
+streamlit
+google-genai
+pydantic
+streamlit-mic-recorder
+gTTS
+pandas
+Pillow
